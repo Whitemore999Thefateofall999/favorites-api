@@ -20,7 +20,7 @@ async function bootstrap() {
   // Swagger/OpenAPI documentation
   const config = new DocumentBuilder()
     .setTitle('Favorites API')
-    .setDescription('API for managing user favorites with NestJS and Prisma')
+    .setDescription('API for managing user favorites with NestJS and TypeORM')
     .setVersion('1.0')
     .addBearerAuth()
     .build();
