@@ -1,9 +1,9 @@
-import { Controller, Get, Post, Delete, Body, Param, Query, Req, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Get, Post, Delete, Body, Param, Query, Req, UseGuards, HttpCode, HttpStatus, ParseUUIDPipe } from '@nestjs/common'; // changed: added ParseUUIDPipe
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth } from '@nestjs/swagger';
 import { FavoritesService } from './favorites.service';
 import { CreateFavoriteDto } from './dto/create-favorite.dto';
 import { QueryFavoritesDto } from './dto/query-favorites.dto';
-import { FavoriteEntity } from './entities/favorite.entity';
+import { Favorite as FavoriteEntity } from './entities/favorite.entity';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 
 @ApiTags('favorites')
@@ -34,7 +34,7 @@ export class FavoritesController {
   @ApiResponse({ status: 200, description: 'Favorite found', type: FavoriteEntity })
   @ApiResponse({ status: 404, description: 'Favorite not found' })
   @ApiResponse({ status: 403, description: 'Access denied' })
-  findOne(@Req() req, @Param('id') id: string) {
+  findOne(@Req() req, @Param('id', ParseUUIDPipe) id: string) { // changed
     return this.favoritesService.findOne(req.user.id, id);
   }
 
@@ -43,7 +43,7 @@ export class FavoritesController {
   @ApiResponse({ status: 200, description: 'Favorite deleted' })
   @ApiResponse({ status: 404, description: 'Favorite not found' })
   @ApiResponse({ status: 403, description: 'Permission denied' })
-  remove(@Req() req, @Param('id') id: string) {
+  remove(@Req() req, @Param('id', ParseUUIDPipe) id: string) { // changed
     return this.favoritesService.remove(req.user.id, id);
   }
 
@@ -51,14 +51,14 @@ export class FavoritesController {
   @ApiOperation({ summary: 'Delete a favorite by property ID' })
   @ApiResponse({ status: 200, description: 'Favorite deleted' })
   @ApiResponse({ status: 404, description: 'Favorite not found' })
-  removeByProperty(@Req() req, @Param('propertyId') propertyId: string) {
+  removeByProperty(@Req() req, @Param('propertyId', ParseUUIDPipe) propertyId: string) { // changed
     return this.favoritesService.removeByProperty(req.user.id, propertyId);
   }
 
   @Get('check/:propertyId')
   @ApiOperation({ summary: 'Check if a property is favorited' })
   @ApiResponse({ status: 200, description: 'Favorite status' })
-  checkFavorite(@Req() req, @Param('propertyId') propertyId: string) {
+  checkFavorite(@Req() req, @Param('propertyId', ParseUUIDPipe) propertyId: string) { // changed
     return this.favoritesService.checkFavorite(req.user.id, propertyId);
   }
 }

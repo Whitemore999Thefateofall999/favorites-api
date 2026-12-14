@@ -1,4 +1,5 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, CreateDateColumn, Unique } from 'typeorm';
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, CreateDateColumn, Unique, } from 'typeorm';
+import type { Relation } from 'typeorm';
 import { User } from '../../auth/entities/user.entity';
 import { Property } from './property.entity';
 
@@ -22,11 +23,11 @@ export class Favorite {
 
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'userId' })
-  user: User;
+    user: Relation<User>;
 
   @ManyToOne(() => Property, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'propertyId' })
-  property: Property;
+    property: Relation<Property>;
 }
 
 export { Favorite as FavoriteEntity };
