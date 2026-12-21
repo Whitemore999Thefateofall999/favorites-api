@@ -19,9 +19,10 @@
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand",
     "typeorm": "typeorm-ts-node-commonjs",
-    "typeorm:generate": "npm run typeorm -- migration:generate -n",
-    "typeorm:run": "npm run typeorm -- migration:run",
-    "typeorm:revert": "npm run typeorm -- migration:revert"
+    "typeorm:generate": "npm run typeorm -- migration:generate -d src/database/data-source.ts",
+    "typeorm:run": "npm run typeorm -- migration:run -d src/database/data-source.ts",
+    "typeorm:revert": "npm run typeorm -- migration:revert -d src/database/data-source.ts",
+    "typeorm:show": "npm run typeorm -- migration:show -d src/database/data-source.ts"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
