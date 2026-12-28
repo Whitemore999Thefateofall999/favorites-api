@@ -1,5 +1,10 @@
 
-import { Injectable, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
+import {
+    Injectable,
+    NotFoundException,
+    ConflictException,
+    ForbiddenException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, QueryFailedError } from 'typeorm';
 import { Favorite } from './entities/favorite.entity';
@@ -12,9 +17,10 @@ export class FavoritesService {
     constructor(
         @InjectRepository(Favorite)
         private favoriteRepository: Repository<Favorite>,
+
         @InjectRepository(Property)
         private propertyRepository: Repository<Property>,
-    ) { }
+    ) {}
 
     async create(userId: string, dto: CreateFavoriteDto) {
         try {
@@ -100,7 +106,9 @@ export class FavoritesService {
         }
 
         if (favorite.userId !== userId) {
-            throw new ForbiddenException('You do not have access to this favorite');
+            throw new ForbiddenException(
+                'You do not have access to this favorite',
+            );
         }
 
         return favorite;
@@ -116,10 +124,21 @@ export class FavoritesService {
         }
 
         if (favorite.userId !== userId) {
-            throw new ForbiddenException('You do not have permission to delete this favorite');
+            throw new ForbiddenException(
+                'You do not have permission to delete this favorite',
+            );
         }
 
-        return this.favoriteRepository.remove(favorite);
+        const result = await this.favoriteRepository.delete({
+            id: favoriteId,
+            userId,
+        });
+
+        if (!result.affected) {
+            throw new NotFoundException('Favorite not found');
+        }
+
+        return favorite;
     }
 
     async removeByProperty(userId: string, propertyId: string) {
@@ -131,7 +150,17 @@ export class FavoritesService {
             throw new NotFoundException('Favorite not found');
         }
 
-        return this.favoriteRepository.remove(favorite);
+        const result = await this.favoriteRepository.delete({
+            id: favorite.id,
+            userId,
+            propertyId,
+        });
+
+        if (!result.affected) {
+            throw new NotFoundException('Favorite not found');
+        }
+
+        return favorite;
     }
 
     async checkFavorite(userId: string, propertyId: string) {
