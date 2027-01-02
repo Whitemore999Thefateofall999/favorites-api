@@ -6,8 +6,23 @@ import { QueryFavoritesDto } from './dto/query-favorites.dto';
 import { Favorite as FavoriteEntity } from './entities/favorite.entity';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 
+interface AuthenticatedRequest {
+  user: {
+    id: string;
+    email: string;
+  };
+}
+
 @ApiTags('favorites')
 @ApiBearerAuth()
+@ApiResponse({
+  status: 400,
+  description: 'Invalid request data or parameters',
+})
+@ApiResponse({
+  status: 401,
+  description: 'Invalid or missing authentication token',
+})
 @UseGuards(JwtAuthGuard)
 @Controller('favorites')
 export class FavoritesController {
@@ -18,14 +33,14 @@ export class FavoritesController {
   @ApiResponse({ status: 201, description: 'Favorite created', type: FavoriteEntity })
   @ApiResponse({ status: 409, description: 'Property already favorited' })
   @ApiResponse({ status: 404, description: 'Property not found' })
-  create(@Req() req, @Body() dto: CreateFavoriteDto) {
+  create(@Req() req: AuthenticatedRequest, @Body() dto: CreateFavoriteDto) {
     return this.favoritesService.create(req.user.id, dto);
   }
 
   @Get()
   @ApiOperation({ summary: 'Get all favorites with pagination and filters' })
   @ApiResponse({ status: 200, description: 'List of favorites' })
-  findAll(@Req() req, @Query() query: QueryFavoritesDto) {
+  findAll(@Req() req: AuthenticatedRequest, @Query() query: QueryFavoritesDto) {
     return this.favoritesService.findAll(req.user.id, query);
   }
 
@@ -34,7 +49,7 @@ export class FavoritesController {
   @ApiResponse({ status: 200, description: 'Favorite found', type: FavoriteEntity })
   @ApiResponse({ status: 404, description: 'Favorite not found' })
   @ApiResponse({ status: 403, description: 'Access denied' })
-  findOne(@Req() req, @Param('id', ParseUUIDPipe) id: string) { // changed
+  findOne(@Req() req: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) { // changed
     return this.favoritesService.findOne(req.user.id, id);
   }
 
@@ -43,7 +58,7 @@ export class FavoritesController {
   @ApiResponse({ status: 200, description: 'Favorite deleted' })
   @ApiResponse({ status: 404, description: 'Favorite not found' })
   @ApiResponse({ status: 403, description: 'Permission denied' })
-  remove(@Req() req, @Param('id', ParseUUIDPipe) id: string) { // changed
+  remove(@Req() req: AuthenticatedRequest, @Param('id', ParseUUIDPipe) id: string) { // changed
     return this.favoritesService.remove(req.user.id, id);
   }
 
@@ -51,14 +66,14 @@ export class FavoritesController {
   @ApiOperation({ summary: 'Delete a favorite by property ID' })
   @ApiResponse({ status: 200, description: 'Favorite deleted' })
   @ApiResponse({ status: 404, description: 'Favorite not found' })
-  removeByProperty(@Req() req, @Param('propertyId', ParseUUIDPipe) propertyId: string) { // changed
+  removeByProperty(@Req() req: AuthenticatedRequest, @Param('propertyId', ParseUUIDPipe) propertyId: string) { // changed
     return this.favoritesService.removeByProperty(req.user.id, propertyId);
   }
 
   @Get('check/:propertyId')
   @ApiOperation({ summary: 'Check if a property is favorited' })
   @ApiResponse({ status: 200, description: 'Favorite status' })
-  checkFavorite(@Req() req, @Param('propertyId', ParseUUIDPipe) propertyId: string) { // changed
+  checkFavorite(@Req() req: AuthenticatedRequest, @Param('propertyId', ParseUUIDPipe) propertyId: string) { // changed
     return this.favoritesService.checkFavorite(req.user.id, propertyId);
   }
 }

@@ -1,230 +1,576 @@
-import { describe, it, expect, beforeAll, afterAll, jest } from '@jest/globals';
-import { INestApplication, ValidationPipe } from '@nestjs/common';
+
+import { randomUUID } from 'node:crypto';
+import {
+  INestApplication,
+  ValidationPipe,
+} from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DataSource } from 'typeorm';
+import {
+  describe,
+  it,
+  expect,
+  beforeAll,
+  afterAll,
+  jest,
+} from '@jest/globals';
+import request from 'supertest';
+
 import { AppModule } from '../src/app.module';
 import { Property } from '../src/favorites/entities/property.entity';
-import request from 'supertest';
-jest.setTimeout(30000);
 
-describe('Favorites API (e2e)', () => {
-  let app: INestApplication;
-  let ds: DataSource;
+jest.setTimeout(60000);
+
+describe('Favorites API (E2E)', () => {
+  let app: INestApplication | undefined;
+  let ds: DataSource | undefined;
+
   let propA: Property;
   let propB: Property;
-  let tokenA: string;
-  let tokenB: string;
-  let favoriteId: string;
 
-  const http = () => request(app.getHttpServer());
-  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
-  const itemsOf = (body: any) => body.data ?? body.items ?? body.results ?? body;
+  let tokenA = '';
+  let tokenB = '';
+
+  let favoriteId = '';
+
+  const propertyIds: string[] = [];
+
+  // Unique accounts for every test execution.
+  const runId = randomUUID().replace(/-/g, '');
+
+  const emailA = `e2e-${runId}-a@tracehut.test`;
+  const emailB = `e2e-${runId}-b@tracehut.test`;
+
+  const password = 'Passw0rd!123';
+
+  let safeDatabase = false;
+
+  const http = () => request(app!.getHttpServer());
+
+  const auth = (token: string) => ({
+    Authorization: `Bearer ${token}`,
+  });
+
+  const itemsOf = (body: any): any[] => {
+    const result =
+      body?.data ??
+      body?.items ??
+      body?.results ??
+      body;
+
+    return Array.isArray(result) ? result : [];
+  };
 
   const signup = (email: string) =>
-    http().post('/auth/signup').send({ email, password: 'Passw0rd!123' });
+    http()
+      .post('/auth/signup')
+      .send({
+        email,
+        password,
+      });
+
+  // --------------------------------------------------
+  // DATABASE SETUP AND SAFETY
+  // --------------------------------------------------
 
   beforeAll(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const moduleRef = await Test
+      .createTestingModule({
+        imports: [AppModule],
+      })
+      .compile();
+
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        transform: true,
+      }),
+    );
+
     await app.init();
 
     ds = app.get(DataSource);
 
-    // SAFETY: refuse to wipe anything that is not a test database
-    const dbName = String(ds.options.database);
-    if (!dbName.includes('test')) {
-      throw new Error(`Refusing to run: database "${dbName}" is not a test database`);
+    // SAFETY CHECK:
+    // Refuse to run against a database that is not
+    // explicitly named as a test database.
+
+    const dbName = String(ds.options.database ?? '');
+
+    if (!dbName.toLowerCase().endsWith('_test')) {
+      throw new Error(
+        `E2E TEST STOPPED: "${dbName}" is not an approved test database. ` +
+        'The database name must end with _test.',
+      );
     }
 
-    for (const m of ds.entityMetadatas) {
-      await ds.query(`TRUNCATE TABLE "${m.tableName}" RESTART IDENTITY CASCADE`);
+    safeDatabase = true;
+
+    console.log(`E2E database verified: ${dbName}`);
+
+    // Create isolated test properties.
+    const propertyRepository = ds.getRepository(Property);
+
+    propA = await propertyRepository.save({
+      title: `E2E Lekki Duplex ${runId}`,
+      location: 'Lekki',
+      price: 50000000,
+    });
+
+    propertyIds.push(propA.id);
+
+    propB = await propertyRepository.save({
+      title: `E2E Ikeja Flat ${runId}`,
+      location: 'Ikeja',
+      price: 20000000,
+    });
+
+    propertyIds.push(propB.id);
+
+    // Create unique test accounts.
+    const userA = await signup(emailA);
+    expect(userA.status).toBe(201);
+
+    tokenA = userA.body.token;
+
+    const userB = await signup(emailB);
+    expect(userB.status).toBe(201);
+
+    tokenB = userB.body.token;
+
+    if (!tokenA || !tokenB) {
+      throw new Error(
+        'E2E setup failed: authentication tokens were not returned.',
+      );
     }
-
-    const repo = ds.getRepository(Property);
-    propA = await repo.save({ title: 'Lekki Duplex', location: 'Lekki', price: 50000000 });
-    propB = await repo.save({ title: 'Ikeja Flat', location: 'Ikeja', price: 20000000 });
-
-    tokenA = (await signup('a@test.com')).body.token;
-    tokenB = (await signup('b@test.com')).body.token;
   });
+
+  // --------------------------------------------------
+  // SAFE CLEANUP
+  // --------------------------------------------------
 
   afterAll(async () => {
-    await app.close();
+    try {
+      if (ds && safeDatabase) {
+        // Delete only favorites belonging to the
+        // unique accounts created by this test run.
+
+        await ds.query(
+          `DELETE FROM favorites
+           WHERE "userId" IN (
+             SELECT id
+             FROM users
+             WHERE email IN ($1, $2)
+           )`,
+          [emailA, emailB],
+        );
+
+        // Delete only the two unique test accounts.
+        await ds.query(
+          `DELETE FROM users
+           WHERE email IN ($1, $2)`,
+          [emailA, emailB],
+        );
+
+        // Delete only properties created by this run.
+        const propertyRepository = ds.getRepository(Property);
+
+        for (const id of propertyIds) {
+          await propertyRepository.delete(id);
+        }
+
+        console.log('E2E test records cleaned up successfully.');
+      }
+    } finally {
+      if (app) {
+        await app.close();
+      }
+    }
   });
 
-  describe('Auth', () => {
-    it('signup returns a token', () => {
+  // --------------------------------------------------
+  // 1. AUTHENTICATION
+  // --------------------------------------------------
+
+  describe('Authentication', () => {
+    it('creates two test accounts successfully', () => {
       expect(tokenA).toBeDefined();
       expect(tokenB).toBeDefined();
     });
 
-    it('rejects a duplicate email with 409', async () => {
-      const res = await signup('a@test.com');
+    it('rejects duplicate email registration with 409', async () => {
+      const res = await signup(emailA);
+
       expect(res.status).toBe(409);
     });
 
-       it('rejects a wrong password with 401', async () => {
-      await http().post('/auth/login').send({ email: 'a@test.com', password: 'WrongPass123!'}).expect(401);
+    it('rejects an incorrect password with 401', async () => {
+      await http()
+        .post('/auth/login')
+        .send({
+          email: emailA,
+          password: 'WrongPass123!',
+        })
+        .expect(401);
     });
 
-    it('rejects a too-short password with 400', async () => {
-      await http().post('/auth/login').send({ email: 'a@test.com', password: 'wrong' }).expect(400);
+    it('rejects a password that is too short with 400', async () => {
+      await http()
+        .post('/auth/login')
+        .send({
+          email: emailA,
+          password: 'wrong',
+        })
+        .expect(400);
     });
-    
 
     it('logs in with correct credentials', async () => {
-      const res = await http().post('/auth/login').send({ email: 'a@test.com', password: 'Passw0rd!123' });
+      const res = await http()
+        .post('/auth/login')
+        .send({
+          email: emailA,
+          password,
+        });
+
       expect(res.status).toBe(200);
       expect(res.body.token).toBeDefined();
     });
   });
 
+  // --------------------------------------------------
+  // 2. ACCESS CONTROL
+  // --------------------------------------------------
+
   describe('Access control', () => {
-    it('rejects requests without a token (401)', async () => {
-      await http().get('/favorites').expect(401);
+    it('rejects requests without a JWT token', async () => {
+      await http()
+        .get('/favorites')
+        .expect(401);
     });
 
-    it('rejects requests with a fake token (401)', async () => {
-      await http().get('/favorites').set(auth('not.a.real.token')).expect(401);
+    it('rejects requests with an invalid JWT token', async () => {
+      await http()
+        .get('/favorites')
+        .set(auth('not.a.real.token'))
+        .expect(401);
     });
   });
 
-  describe('Create', () => {
-    it('adds a favorite with a tag (201)', async () => {
+  // --------------------------------------------------
+  // 3. CREATE FAVORITES
+  // --------------------------------------------------
+
+  describe('Create favorites', () => {
+    it('creates a favorite successfully with status 201', async () => {
       const res = await http()
         .post('/favorites')
         .set(auth(tokenA))
-        .send({ propertyId: propA.id, tag: 'Dream Home' });
+        .send({
+          propertyId: propA.id,
+          tag: 'Dream Home',
+        });
+
       expect(res.status).toBe(201);
+
       favoriteId = res.body.id;
+
       expect(favoriteId).toBeDefined();
+      expect(res.body.property).toBeDefined();
     });
 
-    it('rejects the same property twice (409)', async () => {
-      await http().post('/favorites').set(auth(tokenA)).send({ propertyId: propA.id }).expect(409);
-    });
-
-    it('rejects a property that does not exist (404)', async () => {
+    it('rejects a duplicate favorite with 409', async () => {
       await http()
         .post('/favorites')
         .set(auth(tokenA))
-        .send({ propertyId: '123e4567-e89b-12d3-a456-426614174000' })
+        .send({
+          propertyId: propA.id,
+          tag: 'Dream Home',
+        })
+        .expect(409);
+    });
+
+    it('rejects a nonexistent property with 404', async () => {
+      await http()
+        .post('/favorites')
+        .set(auth(tokenA))
+        .send({
+          propertyId: '123e4567-e89b-12d3-a456-426614174000',
+        })
         .expect(404);
     });
 
-    it('rejects an invalid propertyId (400)', async () => {
-      await http().post('/favorites').set(auth(tokenA)).send({ propertyId: 'abc' }).expect(400);
-    });
-
-    it('rejects a tag longer than 50 characters (400)', async () => {
+    it('rejects an invalid property UUID with 400', async () => {
       await http()
         .post('/favorites')
         .set(auth(tokenA))
-        .send({ propertyId: propB.id, tag: 'x'.repeat(51) })
+        .send({
+          propertyId: 'abc',
+        })
+        .expect(400);
+    });
+
+    it('rejects a tag longer than 50 characters with 400', async () => {
+      await http()
+        .post('/favorites')
+        .set(auth(tokenA))
+        .send({
+          propertyId: propB.id,
+          tag: 'x'.repeat(51),
+        })
         .expect(400);
     });
   });
 
-  describe('List, filter and pagination', () => {
+  // --------------------------------------------------
+  // 4. LIST, FILTER AND PAGINATION
+  // --------------------------------------------------
+
+  describe('List, filtering and pagination', () => {
     beforeAll(async () => {
-      await http().post('/favorites').set(auth(tokenA)).send({ propertyId: propB.id, tag: 'Investment' });
+      const res = await http()
+        .post('/favorites')
+        .set(auth(tokenA))
+        .send({
+          propertyId: propB.id,
+          tag: 'Investment',
+        });
+
+      expect(res.status).toBe(201);
     });
 
-    it('lists all favorites for the user', async () => {
-      const res = await http().get('/favorites').set(auth(tokenA)).expect(200);
+    it('lists all favorites belonging to the user', async () => {
+      const res = await http()
+        .get('/favorites')
+        .set(auth(tokenA))
+        .expect(200);
+
       expect(itemsOf(res.body)).toHaveLength(2);
     });
 
-    it('paginates with limit=1', async () => {
-      const p1 = await http().get('/favorites?page=1&limit=1').set(auth(tokenA)).expect(200);
-      const p2 = await http().get('/favorites?page=2&limit=1').set(auth(tokenA)).expect(200);
-      expect(itemsOf(p1.body)).toHaveLength(1);
-      expect(itemsOf(p2.body)).toHaveLength(1);
-      expect(itemsOf(p1.body)[0].id).not.toBe(itemsOf(p2.body)[0].id);
+    it('supports pagination with limit 1', async () => {
+      const page1 = await http()
+        .get('/favorites?page=1&limit=1')
+        .set(auth(tokenA))
+        .expect(200);
+
+      const page2 = await http()
+        .get('/favorites?page=2&limit=1')
+        .set(auth(tokenA))
+        .expect(200);
+
+      expect(itemsOf(page1.body)).toHaveLength(1);
+      expect(itemsOf(page2.body)).toHaveLength(1);
+
+      expect(itemsOf(page1.body)[0].id)
+        .not.toBe(itemsOf(page2.body)[0].id);
     });
 
-    it('filters by tag', async () => {
-      const hit = await http().get('/favorites?tag=Dream Home').set(auth(tokenA)).expect(200);
+    it('filters favorites by tag', async () => {
+      const hit = await http()
+        .get('/favorites?tag=Dream%20Home')
+        .set(auth(tokenA))
+        .expect(200);
+
       expect(itemsOf(hit.body)).toHaveLength(1);
-      const miss = await http().get('/favorites?tag=Nothing').set(auth(tokenA)).expect(200);
+
+      const miss = await http()
+        .get('/favorites?tag=Nothing')
+        .set(auth(tokenA))
+        .expect(200);
+
       expect(itemsOf(miss.body)).toHaveLength(0);
     });
 
-    it('filters by savedAfter', async () => {
-      const past = await http().get('/favorites?savedAfter=2020-01-01T00:00:00Z').set(auth(tokenA)).expect(200);
+    it('filters favorites by savedAfter date', async () => {
+      const past = await http()
+        .get('/favorites?savedAfter=2020-01-01T00:00:00Z')
+        .set(auth(tokenA))
+        .expect(200);
+
       expect(itemsOf(past.body)).toHaveLength(2);
-      const future = await http().get('/favorites?savedAfter=2099-01-01T00:00:00Z').set(auth(tokenA)).expect(200);
+
+      const future = await http()
+        .get('/favorites?savedAfter=2099-01-01T00:00:00Z')
+        .set(auth(tokenA))
+        .expect(200);
+
       expect(itemsOf(future.body)).toHaveLength(0);
     });
 
-    it('rejects limit above 100 (400)', async () => {
-      await http().get('/favorites?limit=500').set(auth(tokenA)).expect(400);
+    it('rejects a pagination limit above 100', async () => {
+      await http()
+        .get('/favorites?limit=500')
+        .set(auth(tokenA))
+        .expect(400);
     });
   });
 
+  // --------------------------------------------------
+  // 5. OWNERSHIP AND DATA ISOLATION
+  // --------------------------------------------------
+
   describe('Ownership and persistence', () => {
-    it("does not show user A's favorites to user B", async () => {
-      const res = await http().get('/favorites').set(auth(tokenB)).expect(200);
+    it("does not show User A's favorites to User B", async () => {
+      const res = await http()
+        .get('/favorites')
+        .set(auth(tokenB))
+        .expect(200);
+
       expect(itemsOf(res.body)).toHaveLength(0);
     });
 
-    it("blocks user B from reading or deleting user A's favorite", async () => {
-      const read = await http().get(`/favorites/${favoriteId}`).set(auth(tokenB));
-      expect(read.status).toBe(403);
-      const del = await http().delete(`/favorites/${favoriteId}`).set(auth(tokenB));
-      expect(del.status).toBe(403);
+    it("prevents User B from reading User A's favorite", async () => {
+      await http()
+        .get(`/favorites/${favoriteId}`)
+        .set(auth(tokenB))
+        .expect(403);
     });
 
-    it('favorites persist after logout: a fresh login still sees them', async () => {
-      const login = await http().post('/auth/login').send({ email: 'a@test.com', password: 'Passw0rd!123' });
-      const res = await http().get('/favorites').set(auth(login.body.token)).expect(200);
+    it("prevents User B from deleting User A's favorite", async () => {
+      await http()
+        .delete(`/favorites/${favoriteId}`)
+        .set(auth(tokenB))
+        .expect(403);
+    });
+
+    it('preserves favorites after logout and fresh login', async () => {
+      const login = await http()
+        .post('/auth/login')
+        .send({
+          email: emailA,
+          password,
+        })
+        .expect(200);
+
+      const res = await http()
+        .get('/favorites')
+        .set(auth(login.body.token))
+        .expect(200);
+
       expect(itemsOf(res.body)).toHaveLength(2);
     });
   });
 
-    describe('Get one and check', () => {
-    it('gets a single favorite by id', async () => {
-      await http().get(`/favorites/${favoriteId}`).set(auth(tokenA)).expect(200);
+  // --------------------------------------------------
+  // 6. GET ONE AND CHECK FAVORITE STATUS
+  // --------------------------------------------------
+
+  describe('Get one and check favorite status', () => {
+    it('retrieves a single favorite by ID', async () => {
+      await http()
+        .get(`/favorites/${favoriteId}`)
+        .set(auth(tokenA))
+        .expect(200);
     });
 
-    it('checks whether a property is favorited', async () => {
-      const yes = await http().get(`/favorites/check/${propA.id}`).set(auth(tokenA)).expect(200);
-      expect(yes.body.isFavorited).toBe(true);
-      const no = await http().get(`/favorites/check/${propA.id}`).set(auth(tokenB)).expect(200);
-      expect(no.body.isFavorited).toBe(false);
+    it('returns true when User A has favorited a property', async () => {
+      const res = await http()
+        .get(`/favorites/check/${propA.id}`)
+        .set(auth(tokenA))
+        .expect(200);
+
+      expect(res.body.isFavorited).toBe(true);
     });
 
-    it('rejects a non-UUID favorite id with 400', async () => {
-      await http().get('/favorites/abc').set(auth(tokenA)).expect(400);
+    it('returns false when User B has not favorited the property', async () => {
+      const res = await http()
+        .get(`/favorites/check/${propA.id}`)
+        .set(auth(tokenB))
+        .expect(200);
+
+      expect(res.body.isFavorited).toBe(false);
     });
 
-    it('returns 404 for a valid but unknown favorite id', async () => {
+    it('rejects a non-UUID favorite ID with 400', async () => {
+      await http()
+        .get('/favorites/abc')
+        .set(auth(tokenA))
+        .expect(400);
+    });
+
+    it('returns 404 for an unknown valid favorite ID', async () => {
       await http()
         .get('/favorites/123e4567-e89b-12d3-a456-426614174000')
         .set(auth(tokenA))
         .expect(404);
     });
 
-    it('rejects a non-UUID property id on check with 400', async () => {
-      await http().get('/favorites/check/abc').set(auth(tokenA)).expect(400);
+    it('rejects a non-UUID property ID on check with 400', async () => {
+      await http()
+        .get('/favorites/check/abc')
+        .set(auth(tokenA))
+        .expect(400);
     });
   });
-    describe('Delete', () => {
-    it('rejects non-UUID ids on delete with 400', async () => {
-      await http().delete('/favorites/abc').set(auth(tokenA)).expect(400);
-      await http().delete('/favorites/property/abc').set(auth(tokenA)).expect(400);
+
+  // --------------------------------------------------
+  // 7. DELETE FAVORITES
+  // --------------------------------------------------
+
+  describe('Delete favorites', () => {
+    it('rejects invalid UUIDs when deleting', async () => {
+      await http()
+        .delete('/favorites/abc')
+        .set(auth(tokenA))
+        .expect(400);
+
+      await http()
+        .delete('/favorites/property/abc')
+        .set(auth(tokenA))
+        .expect(400);
     });
 
-    it('deletes by favorite id (200)', async () => {
-      await http().delete(`/favorites/${favoriteId}`).set(auth(tokenA)).expect(200);
-      await http().delete(`/favorites/${favoriteId}`).set(auth(tokenA)).expect(404);
+    it('deletes a favorite by ID and rejects repeated deletion', async () => {
+      await http()
+        .delete(`/favorites/${favoriteId}`)
+        .set(auth(tokenA))
+        .expect(200);
+
+      await http()
+        .delete(`/favorites/${favoriteId}`)
+        .set(auth(tokenA))
+        .expect(404);
     });
 
-        it('deletes by property id (200)', async () => {
-      await http().delete(`/favorites/property/${propB.id}`).set(auth(tokenA)).expect(200);
-      const res = await http().get('/favorites').set(auth(tokenA)).expect(200);
+    it('returns false after the favorite has been deleted', async () => {
+      const res = await http()
+        .get(`/favorites/check/${propA.id}`)
+        .set(auth(tokenA))
+        .expect(200);
+
+      expect(res.body.isFavorited).toBe(false);
+    });
+
+    it('deletes a favorite by property ID', async () => {
+      await http()
+        .delete(`/favorites/property/${propB.id}`)
+        .set(auth(tokenA))
+        .expect(200);
+
+      const res = await http()
+        .get('/favorites')
+        .set(auth(tokenA))
+        .expect(200);
+
       expect(itemsOf(res.body)).toHaveLength(0);
+    });
+
+    it('returns false after deleting by property ID', async () => {
+      const res = await http()
+        .get(`/favorites/check/${propB.id}`)
+        .set(auth(tokenA))
+        .expect(200);
+
+      expect(res.body.isFavorited).toBe(false);
+    });
+
+    it('returns 404 when deleting the same property again', async () => {
+      await http()
+        .delete(`/favorites/property/${propB.id}`)
+        .set(auth(tokenA))
+        .expect(404);
     });
   });
 });

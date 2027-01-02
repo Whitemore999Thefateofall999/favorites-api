@@ -1,6 +1,12 @@
-import { Injectable, NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
+
+import {
+    Injectable,
+    NotFoundException,
+    ConflictException,
+    ForbiddenException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { Repository, QueryFailedError } from 'typeorm';
 import { Favorite } from './entities/favorite.entity';
 import { Property } from './entities/property.entity';
 import { CreateFavoriteDto } from './dto/create-favorite.dto';
@@ -11,9 +17,10 @@ export class FavoritesService {
     constructor(
         @InjectRepository(Favorite)
         private favoriteRepository: Repository<Favorite>,
+
         @InjectRepository(Property)
         private propertyRepository: Repository<Property>,
-    ) { }
+    ) {}
 
     async create(userId: string, dto: CreateFavoriteDto) {
         try {
@@ -36,9 +43,20 @@ export class FavoritesService {
                 relations: { property: true },
             });
         } catch (error) {
-            if ((error as any).code === '23505') {
-                throw new ConflictException('Property already favorited');
+            if (error instanceof QueryFailedError) {
+                const driverError = error.driverError as Error & {
+                    code?: string;
+                    constraint?: string;
+                };
+
+                if (
+                    driverError.code === '23505' &&
+                    driverError.constraint === 'UQ_f9c880e929c6fa3bdb17c3f6d12'
+                ) {
+                    throw new ConflictException('Property already favorited');
+                }
             }
+
             throw error;
         }
     }
@@ -59,7 +77,9 @@ export class FavoritesService {
         }
 
         if (savedAfter) {
-            queryBuilder.andWhere('favorite.savedAt >= :savedAfter', { savedAfter: new Date(savedAfter) });
+            queryBuilder.andWhere('favorite.savedAt >= :savedAfter', {
+                savedAfter: new Date(savedAfter),
+            });
         }
 
         const [data, total] = await queryBuilder.getManyAndCount();
@@ -76,7 +96,6 @@ export class FavoritesService {
     }
 
     async findOne(userId: string, favoriteId: string) {
-        // ✅ FIXED: Use object syntax for relations
         const favorite = await this.favoriteRepository.findOne({
             where: { id: favoriteId },
             relations: { property: true },
@@ -87,7 +106,9 @@ export class FavoritesService {
         }
 
         if (favorite.userId !== userId) {
-            throw new ForbiddenException('You do not have access to this favorite');
+            throw new ForbiddenException(
+                'You do not have access to this favorite',
+            );
         }
 
         return favorite;
@@ -103,10 +124,21 @@ export class FavoritesService {
         }
 
         if (favorite.userId !== userId) {
-            throw new ForbiddenException('You do not have permission to delete this favorite');
+            throw new ForbiddenException(
+                'You do not have permission to delete this favorite',
+            );
         }
 
-        return this.favoriteRepository.remove(favorite);
+        const result = await this.favoriteRepository.delete({
+            id: favoriteId,
+            userId,
+        });
+
+        if (!result.affected) {
+            throw new NotFoundException('Favorite not found');
+        }
+
+        return favorite;
     }
 
     async removeByProperty(userId: string, propertyId: string) {
@@ -118,7 +150,17 @@ export class FavoritesService {
             throw new NotFoundException('Favorite not found');
         }
 
-        return this.favoriteRepository.remove(favorite);
+        const result = await this.favoriteRepository.delete({
+            id: favorite.id,
+            userId,
+            propertyId,
+        });
+
+        if (!result.affected) {
+            throw new NotFoundException('Favorite not found');
+        }
+
+        return favorite;
     }
 
     async checkFavorite(userId: string, propertyId: string) {
